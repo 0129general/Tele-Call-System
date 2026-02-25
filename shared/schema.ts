@@ -1,18 +1,43 @@
-import { sql } from "drizzle-orm";
-import { pgTable, text, varchar } from "drizzle-orm/pg-core";
-import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
-export const users = pgTable("users", {
-  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  username: text("username").notNull().unique(),
-  password: text("password").notNull(),
-});
+export const SignalType = z.enum([
+  "register",
+  "user-list",
+  "call-offer",
+  "call-answer",
+  "call-reject",
+  "call-end",
+  "webrtc-offer",
+  "webrtc-answer",
+  "webrtc-ice-candidate",
+  "error",
+]);
 
-export const insertUserSchema = createInsertSchema(users).pick({
-  username: true,
-  password: true,
-});
+export type SignalType = z.infer<typeof SignalType>;
 
-export type InsertUser = z.infer<typeof insertUserSchema>;
-export type User = typeof users.$inferSelect;
+export interface SignalMessage {
+  type: SignalType;
+  from?: string;
+  to?: string;
+  payload?: any;
+}
+
+export interface OnlineUser {
+  username: string;
+  inCall: boolean;
+}
+
+export interface CallOffer {
+  from: string;
+  callType: "audio" | "video";
+}
+
+export interface CallState {
+  status: "idle" | "ringing" | "incoming" | "connected" | "ended";
+  remoteUser: string | null;
+  callType: "audio" | "video";
+  startTime: number | null;
+}
+
+export type InsertUser = { username: string; password: string };
+export type User = { id: string; username: string; password: string };
