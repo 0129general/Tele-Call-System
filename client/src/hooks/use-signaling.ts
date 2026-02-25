@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { SignalMessage, OnlineUser } from "@shared/schema";
+import type { SignalMessage, OnlineUser, ChatMessage } from "@shared/schema";
 
 export function useSignaling() {
   const wsRef = useRef<WebSocket | null>(null);
@@ -70,6 +70,16 @@ export function useSignaling() {
     }
   }, []);
 
+  const sendChat = useCallback((to: string, text: string) => {
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({
+        type: "chat-message",
+        to,
+        payload: { text },
+      }));
+    }
+  }, []);
+
   const on = useCallback((type: string, listener: (msg: SignalMessage) => void) => {
     if (!listenersRef.current.has(type)) {
       listenersRef.current.set(type, new Set());
@@ -88,5 +98,5 @@ export function useSignaling() {
     };
   }, [connect]);
 
-  return { connected, username, onlineUsers, error, register, send, on };
+  return { connected, username, onlineUsers, error, register, send, sendChat, on };
 }

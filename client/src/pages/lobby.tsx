@@ -1,109 +1,28 @@
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { useSignaling } from "@/hooks/use-signaling";
 import { useWebRTC } from "@/hooks/use-webrtc";
 import { CallScreen } from "@/components/call-screen";
 import { IncomingCallModal } from "@/components/incoming-call-modal";
-import type { CallState, OnlineUser, SignalMessage } from "@shared/schema";
-import { Button } from "@/components/ui/button";
+import { ChatSidebar } from "@/components/chat-sidebar";
+import { ChatPanel, EmptyChatPanel } from "@/components/chat-panel";
+import type { CallState, ChatMessage, SignalMessage } from "@shared/schema";
 import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 import {
-  Phone,
-  Video,
-  Users,
-  Wifi,
-  WifiOff,
   LogIn,
   PhoneCall,
-  Search,
+  Wifi,
+  WifiOff,
+  ArrowLeft,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
-function UserCard({
-  user,
-  currentUser,
-  onAudioCall,
-  onVideoCall,
-}: {
-  user: OnlineUser;
-  currentUser: string;
-  onAudioCall: (username: string) => void;
-  onVideoCall: (username: string) => void;
-}) {
-  if (user.username === currentUser) return null;
-
-  const initials = user.username.slice(0, 2).toUpperCase();
-  const colors = [
-    "from-blue-500 to-purple-600",
-    "from-emerald-500 to-teal-600",
-    "from-orange-500 to-red-600",
-    "from-pink-500 to-rose-600",
-    "from-indigo-500 to-blue-600",
-    "from-cyan-500 to-blue-600",
-    "from-violet-500 to-purple-600",
-  ];
-  const colorIndex = user.username.charCodeAt(0) % colors.length;
-
-  return (
-    <motion.div
-      className="flex items-center gap-4 p-4 rounded-2xl bg-card border border-card-border"
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -10 }}
-      layout
-      data-testid={`card-user-${user.username}`}
-    >
-      <div className="relative">
-        <div
-          className={`w-12 h-12 rounded-full bg-gradient-to-br ${colors[colorIndex]} flex items-center justify-center flex-shrink-0`}
-        >
-          <span className="text-sm font-semibold text-white select-none">{initials}</span>
-        </div>
-        <div
-          className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-2 border-card ${
-            user.inCall ? "bg-amber-400" : "bg-emerald-400"
-          }`}
-        />
-      </div>
-
-      <div className="flex-1 min-w-0">
-        <p className="font-medium text-foreground truncate" data-testid={`text-username-${user.username}`}>
-          {user.username}
-        </p>
-        <p className="text-xs text-muted-foreground">
-          {user.inCall ? "In a call" : "Available"}
-        </p>
-      </div>
-
-      <div className="flex items-center gap-2">
-        <Button
-          size="icon"
-          variant="ghost"
-          onClick={() => onAudioCall(user.username)}
-          disabled={user.inCall}
-          data-testid={`button-audio-call-${user.username}`}
-          className="text-muted-foreground"
-        >
-          <Phone className="w-4 h-4" />
-        </Button>
-        <Button
-          size="icon"
-          variant="ghost"
-          onClick={() => onVideoCall(user.username)}
-          disabled={user.inCall}
-          data-testid={`button-video-call-${user.username}`}
-          className="text-muted-foreground"
-        >
-          <Video className="w-4 h-4" />
-        </Button>
-      </div>
-    </motion.div>
-  );
-}
-
 export default function Lobby() {
-  const { connected, username, onlineUsers, error, register, send, on } = useSignaling();
+  const { connected, username, onlineUsers, error, register, send, sendChat, on } = useSignaling();
   const [inputName, setInputName] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  const [selectedUser, setSelectedUser] = useState<string | null>(null);
+  const [conversations, setConversations] = useState<Map<string, ChatMessage[]>>(new Map());
   const [callState, setCallState] = useState<CallState>({
     status: "idle",
     remoteUser: null,
@@ -111,6 +30,7 @@ export default function Lobby() {
     startTime: null,
   });
   const [incomingCall, setIncomingCall] = useState<{ from: string; callType: "audio" | "video" } | null>(null);
+  const [isMobileShowChat, setIsMobileShowChat] = useState(false);
 
   const webrtc = useWebRTC({ onSend: send, onMessage: on });
 
@@ -120,6 +40,37 @@ export default function Lobby() {
       register(inputName.trim());
     }
   };
+
+  const handleSendMessage = useCallback((text: string) => {
+    if (!selectedUser || !username) return;
+    sendChat(selectedUser, text);
+  }, [selectedUser, username, sendChat]);
+
+  const handleSelectUser = useCallback((uname: string) => {
+    setSelectedUser(uname);
+    setIsMobileShowChat(true);
+  }, []);
+
+  useEffect(() => {
+    const unsub = on("chat-message", (msg: SignalMessage) => {
+      const chatMsg: ChatMessage = msg.payload;
+      if (!chatMsg) return;
+
+      const isSelf = chatMsg.from === username;
+      const otherUser = isSelf ? chatMsg.to : chatMsg.from;
+
+      setConversations((prev) => {
+        const next = new Map(prev);
+        const existing = next.get(otherUser) || [];
+        const alreadyExists = existing.some((m) => m.id === chatMsg.id);
+        if (!alreadyExists) {
+          next.set(otherUser, [...existing, chatMsg]);
+        }
+        return next;
+      });
+    });
+    return unsub;
+  }, [on, username]);
 
   const initiateCall = useCallback(
     (targetUser: string, callType: "audio" | "video") => {
@@ -205,7 +156,7 @@ export default function Lobby() {
       });
     });
 
-    const unsubAnswer = on("call-answer", (msg: SignalMessage) => {
+    const unsubAnswer = on("call-answer", () => {
       setCallState((prev) => {
         if (prev.remoteUser) {
           webrtc.sendOffer(prev.remoteUser);
@@ -218,7 +169,7 @@ export default function Lobby() {
       });
     });
 
-    const unsubReject = on("call-reject", (_msg: SignalMessage) => {
+    const unsubReject = on("call-reject", () => {
       webrtc.cleanup();
       setCallState({
         status: "idle",
@@ -228,7 +179,7 @@ export default function Lobby() {
       });
     });
 
-    const unsubEnd = on("call-end", (_msg: SignalMessage) => {
+    const unsubEnd = on("call-end", () => {
       webrtc.cleanup();
       setCallState({
         status: "idle",
@@ -247,16 +198,9 @@ export default function Lobby() {
     };
   }, [on, callState.status, webrtc]);
 
-  const otherUsers = onlineUsers.filter((u) => u.username !== username);
-  const filteredUsers = searchQuery
-    ? otherUsers.filter((u) =>
-        u.username.toLowerCase().includes(searchQuery.toLowerCase())
-      )
-    : otherUsers;
-
   if (!username) {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center p-4">
+      <div className="min-h-screen bg-[#0e1621] flex items-center justify-center p-4">
         <motion.div
           className="w-full max-w-sm"
           initial={{ opacity: 0, y: 20 }}
@@ -265,38 +209,38 @@ export default function Lobby() {
         >
           <div className="flex flex-col items-center gap-8">
             <div className="flex flex-col items-center gap-3">
-              <div className="w-16 h-16 rounded-2xl bg-primary flex items-center justify-center">
-                <PhoneCall className="w-8 h-8 text-primary-foreground" />
+              <div className="w-16 h-16 rounded-2xl bg-[#4dcd5e] flex items-center justify-center">
+                <PhoneCall className="w-8 h-8 text-white" />
               </div>
-              <h1 className="text-2xl font-bold text-foreground">WebRTC Calls</h1>
-              <p className="text-sm text-muted-foreground text-center">
-                Enter your name to start making audio and video calls
+              <h1 className="text-2xl font-bold text-[#f5f5f5]">WebRTC Chat & Calls</h1>
+              <p className="text-sm text-[#6c7883] text-center">
+                Enter your name to start chatting and making calls
               </p>
             </div>
 
             <form onSubmit={handleRegister} className="w-full flex flex-col gap-3">
-              <Input
+              <input
                 placeholder="Your display name"
                 value={inputName}
                 onChange={(e) => setInputName(e.target.value)}
-                className="h-12 text-base"
+                className="w-full h-12 px-4 bg-[#242f3d] text-[#f5f5f5] placeholder-[#6c7883] rounded-xl text-base outline-none focus:ring-2 focus:ring-[#2b5278] transition-all"
                 autoFocus
                 data-testid="input-username"
               />
-              <Button
+              <button
                 type="submit"
-                className="h-12 text-base gap-2"
                 disabled={!inputName.trim() || !connected}
+                className="h-12 bg-[#4dcd5e] text-white rounded-xl text-base font-medium flex items-center justify-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed transition-opacity"
                 data-testid="button-join"
               >
                 <LogIn className="w-4 h-4" />
                 Join
-              </Button>
+              </button>
             </form>
 
             {error && (
               <motion.p
-                className="text-sm text-destructive text-center"
+                className="text-sm text-red-400 text-center"
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
                 data-testid="text-error"
@@ -308,13 +252,13 @@ export default function Lobby() {
             <div className="flex items-center gap-2 text-sm">
               {connected ? (
                 <>
-                  <Wifi className="w-3.5 h-3.5 text-emerald-500" />
-                  <span className="text-muted-foreground">Connected to server</span>
+                  <Wifi className="w-3.5 h-3.5 text-[#4dcd5e]" />
+                  <span className="text-[#6c7883]">Connected to server</span>
                 </>
               ) : (
                 <>
-                  <WifiOff className="w-3.5 h-3.5 text-destructive" />
-                  <span className="text-muted-foreground">Connecting...</span>
+                  <WifiOff className="w-3.5 h-3.5 text-red-400" />
+                  <span className="text-[#6c7883]">Connecting...</span>
                 </>
               )}
             </div>
@@ -324,70 +268,48 @@ export default function Lobby() {
     );
   }
 
+  const selectedUserInfo = onlineUsers.find((u) => u.username === selectedUser);
+  const currentMessages = selectedUser ? (conversations.get(selectedUser) || []) : [];
+
   return (
-    <div className="min-h-screen bg-background">
-      <div className="max-w-lg mx-auto">
-        <div className="sticky top-0 z-20 bg-background border-b border-border">
-          <div className="px-4 py-4 flex items-center justify-between gap-3">
-            <div>
-              <h1 className="text-lg font-semibold text-foreground">Calls</h1>
-              <p className="text-xs text-muted-foreground flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block" />
-                {username} · {otherUsers.length} online
-              </p>
-            </div>
-            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <Wifi className="w-3.5 h-3.5 text-emerald-500" />
-            </div>
+    <div className="h-screen flex bg-[#0e1621]">
+      <div className={`w-full md:w-[360px] flex-shrink-0 ${isMobileShowChat ? "hidden md:flex" : "flex"} flex-col`}>
+        <ChatSidebar
+          currentUser={username}
+          users={onlineUsers}
+          conversations={conversations}
+          selectedUser={selectedUser}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          onSelectUser={handleSelectUser}
+        />
+      </div>
+
+      <div className={`flex-1 ${!isMobileShowChat ? "hidden md:flex" : "flex"} flex-col min-w-0`}>
+        {isMobileShowChat && selectedUser && (
+          <div className="flex md:hidden items-center gap-2 px-2 py-2 bg-[#17212b] border-b border-[#0e1621]">
+            <button
+              onClick={() => setIsMobileShowChat(false)}
+              className="w-9 h-9 flex items-center justify-center rounded-full text-[#6c7883] hover:text-[#f5f5f5] transition-colors"
+              data-testid="button-back"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
           </div>
-
-          {otherUsers.length > 3 && (
-            <div className="px-4 pb-3">
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                <Input
-                  placeholder="Search contacts..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="pl-9"
-                  data-testid="input-search"
-                />
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div className="p-4 flex flex-col gap-2">
-          <AnimatePresence mode="popLayout">
-            {filteredUsers.length === 0 ? (
-              <motion.div
-                className="flex flex-col items-center justify-center py-20 gap-4"
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-              >
-                <div className="w-16 h-16 rounded-full bg-muted flex items-center justify-center">
-                  <Users className="w-7 h-7 text-muted-foreground" />
-                </div>
-                <div className="text-center">
-                  <p className="text-sm font-medium text-foreground">No one else is online</p>
-                  <p className="text-xs text-muted-foreground mt-1">
-                    Share this page with someone to start a call
-                  </p>
-                </div>
-              </motion.div>
-            ) : (
-              filteredUsers.map((user) => (
-                <UserCard
-                  key={user.username}
-                  user={user}
-                  currentUser={username}
-                  onAudioCall={(u) => initiateCall(u, "audio")}
-                  onVideoCall={(u) => initiateCall(u, "video")}
-                />
-              ))
-            )}
-          </AnimatePresence>
-        </div>
+        )}
+        {selectedUser ? (
+          <ChatPanel
+            currentUser={username}
+            selectedUser={selectedUser}
+            userInfo={selectedUserInfo}
+            messages={currentMessages}
+            onSendMessage={handleSendMessage}
+            onAudioCall={() => initiateCall(selectedUser, "audio")}
+            onVideoCall={() => initiateCall(selectedUser, "video")}
+          />
+        ) : (
+          <EmptyChatPanel />
+        )}
       </div>
 
       <AnimatePresence>
@@ -414,12 +336,8 @@ export default function Lobby() {
             onToggleVideo={webrtc.toggleVideo}
             onToggleSpeaker={webrtc.toggleSpeaker}
             onEndCall={endCall}
-            onAcceptCall={
-              callState.status === "incoming" ? acceptCall : undefined
-            }
-            onRejectCall={
-              callState.status === "incoming" ? rejectCall : undefined
-            }
+            onAcceptCall={callState.status === "incoming" ? acceptCall : undefined}
+            onRejectCall={callState.status === "incoming" ? rejectCall : undefined}
           />
         )}
       </AnimatePresence>

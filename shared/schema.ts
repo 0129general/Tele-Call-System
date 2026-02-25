@@ -3,6 +3,7 @@ import { z } from "zod";
 export const SignalType = z.enum([
   "register",
   "user-list",
+  "chat-message",
   "call-offer",
   "call-answer",
   "call-reject",
@@ -25,6 +26,16 @@ export interface SignalMessage {
 export interface OnlineUser {
   username: string;
   inCall: boolean;
+}
+
+export interface ChatMessage {
+  id: string;
+  from: string;
+  to: string;
+  text: string;
+  timestamp: number;
+  delivered: boolean;
+  read: boolean;
 }
 
 export interface CallOffer {

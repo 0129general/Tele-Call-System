@@ -73,6 +73,34 @@ export async function registerRoutes(
             break;
           }
 
+          case "chat-message": {
+            if (!currentUsername || !message.to) return;
+            const target = clients.get(message.to);
+            const msgPayload = {
+              id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+              from: currentUsername,
+              to: message.to,
+              text: message.payload?.text || "",
+              timestamp: Date.now(),
+              delivered: !!target,
+              read: false,
+            };
+
+            sendTo(message.to, {
+              type: "chat-message",
+              from: currentUsername,
+              payload: msgPayload,
+            });
+
+            ws.send(JSON.stringify({
+              type: "chat-message",
+              from: currentUsername,
+              to: message.to,
+              payload: { ...msgPayload, isSelf: true },
+            }));
+            break;
+          }
+
           case "call-offer": {
             if (!currentUsername || !message.to) return;
             const target = clients.get(message.to);
@@ -112,9 +140,9 @@ export async function registerRoutes(
           case "call-reject": {
             if (!currentUsername || !message.to) return;
             const rejecter = clients.get(currentUsername);
-            const caller = clients.get(message.to);
+            const callerClient = clients.get(message.to);
             if (rejecter) rejecter.inCall = false;
-            if (caller) caller.inCall = false;
+            if (callerClient) callerClient.inCall = false;
 
             sendTo(message.to, {
               type: "call-reject",
